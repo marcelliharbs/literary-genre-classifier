@@ -99,9 +99,20 @@ def resultados():
         "avaliacao_manual": ResultadosRegistrados.AVALIACAO_MANUAL,
         "exemplos": ResultadosRegistrados.EXEMPLOS,
         "conversa": ResultadosRegistrados.CONVERSA,
+        "distribuicao_generos": servico.catalogo.contagem_por_genero(),
         "avaliacao_calculada": servico.avaliar(recalcular=False),
     })
 
+@app.get("/api/livros")
+def listar_livros():
+    return jsonify(servico.listar_livros(
+        busca=request.args.get("busca", ""),
+        genero=request.args.get("genero", ""),
+        pagina=request.args.get("pagina", 1),
+        por_pagina=request.args.get("por_pagina", 12),
+        ordenar=request.args.get("ordenar", "titulo"),
+        direcao=request.args.get("direcao", "asc"),
+    ))
 
 @app.get("/api/mapa")
 def mapa():

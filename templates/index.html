@@ -17,12 +17,100 @@
 
   <main>
     <nav>
-      <button class="active" data-tab="busca">Busca</button>
+      <button class="active" data-tab="projeto">Projeto</button>
+      <button data-tab="busca">Busca</button>
       <button data-tab="chat">Chatbot</button>
-      <button data-tab="mapa">Mapa</button>
+      <button data-tab="avaliacao">Avaliação</button>
+      <button data-tab="mapa-3d">Mapa 3D</button>
+      <button data-tab="catalogo">Catálogo</button>
     </nav>
 
-    <section id="busca" class="tab active">
+    <section id="projeto" class="tab active">
+      <div class="projeto-cabecalho">
+        <p class="eyebrow">Processamento de Linguagem Natural</p>
+        <h2>Literary Genre Classifier</h2>
+        <p>
+          Sistema para classificação de gêneros literários e recomendação de obras
+          em língua inglesa a partir do acervo do Project Gutenberg.
+        </p>
+      </div>
+
+      <div class="projeto-grid">
+        <article class="projeto-card projeto-card-destaque">
+          <h3>Integrantes e autores</h3>
+          <ul class="lista-equipe">
+            <li>João Eduardo Cappellari Trevisol</li>
+            <li>Marcelli Rita Harbs</li>
+            <li>Matheus Ohrt Perazzo Leite Galvão</li>
+          </ul>
+        </article>
+
+        <article class="projeto-card">
+          <h3>Problema investigado</h3>
+          <p>
+            Como organizar, classificar e recuperar obras literárias de um acervo
+            extenso, permitindo encontrar títulos relevantes por tema, gênero ou
+            semelhança textual?
+          </p>
+        </article>
+
+        <article class="projeto-card">
+          <h3>Objetivo geral</h3>
+          <p>
+            Desenvolver um protótipo de PLN capaz de representar textos de obras
+            do Project Gutenberg, identificar seus gêneros e recomendar livros
+            relacionados por meio de buscas lexicais e semânticas.
+          </p>
+        </article>
+
+        <article class="projeto-card projeto-card-largo">
+          <h3>Técnicas de PLN utilizadas</h3>
+          <div class="tag-list">
+            <span>Coleta e scraping</span>
+            <span>Limpeza e normalização textual</span>
+            <span>Tokenização</span>
+            <span>Remoção de stopwords</span>
+            <span>Stemming e lematização</span>
+            <span>BoW</span>
+            <span>TF-IDF</span>
+            <span>Word2Vec</span>
+            <span>BERT / Sentence-BERT</span>
+            <span>Similaridade por cosseno</span>
+            <span>Reciprocal Rank Fusion</span>
+            <span>Regressão logística</span>
+            <span>PCA e K-Means</span>
+          </div>
+        </article>
+
+        <article class="projeto-card">
+          <h3>Fonte dos dados</h3>
+          <p>
+            <strong>Project Gutenberg</strong>, repositório de obras em domínio
+            público. Os dados foram obtidos por meio de coleções e metadados da
+            plataforma e organizados em um conjunto de obras em inglês.
+          </p>
+        </article>
+
+        <article class="projeto-card">
+          <h3>Tecnologias e bibliotecas</h3>
+          <div class="tag-list">
+            <span>Python</span>
+            <span>Flask</span>
+            <span>Pandas</span>
+            <span>NumPy</span>
+            <span>scikit-learn</span>
+            <span>NLTK</span>
+            <span>Gensim</span>
+            <span>Sentence Transformers</span>
+            <span>HTML</span>
+            <span>CSS</span>
+            <span>JavaScript</span>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section id="busca" class="tab">
       <form id="form-busca">
         <label>O que você quer ler?
           <input id="consulta" value="guerra politica" placeholder="Ex.: guerra, amor, vampiros..." required>
@@ -44,10 +132,110 @@
       </form>
     </section>
 
-    <section id="mapa" class="tab">
-      <p>Visualização em PCA dos vetores TF-IDF.</p>
-      <canvas id="canvas-mapa" width="900" height="520"></canvas>
+    <section id="avaliacao" class="tab">
+      <div class="avaliacao-header">
+        <div>
+          <h2>Avaliação dos modelos</h2>
+          <p>Resultados principais da classificação e da recomendação de livros.</p>
+        </div>
+      </div>
+
+      <div class="avaliacao-grid">
+        <article class="avaliacao-card avaliacao-card-largo">
+          <h3>Classificação por modelo</h3>
+          <p>Acurácia e F1 macro obtidos na divisão estratificada de teste.</p>
+          <canvas id="grafico-classificacao" width="900" height="420"></canvas>
+        </article>
+
+        <article class="avaliacao-card">
+          <h3>Recomendação por gênero</h3>
+          <p>Precision@5 e MRR comparados entre os modelos.</p>
+          <canvas id="grafico-recomendacao" width="600" height="420"></canvas>
+        </article>
+
+        <article class="avaliacao-card">
+          <h3>Distribuição dos gêneros</h3>
+          <p>Quantidade de livros por gênero no catálogo.</p>
+          <canvas id="grafico-generos" width="600" height="420"></canvas>
+        </article>
+
+        <article class="avaliacao-card avaliacao-card-largo">
+          <h3>Avaliação manual da consulta “war politics”</h3>
+          <p>
+            Relevância média no top-3 e no top-5, segundo a escala direta,
+            parcial e irrelevante usada no projeto.
+          </p>
+          <div id="tabela-avaliacao-manual" class="tabela-avaliacao"></div>
+        </article>
+      </div>
     </section>
+
+    <section id="mapa-3d" class="tab">
+      <div class="mapa-3d-header">
+        <div>
+          <h2>Mapa tridimensional dos gêneros</h2>
+          <p>
+            Visualização interativa dos livros projetados por embeddings
+            Sentence-BERT e UMAP em três dimensões.
+          </p>
+        </div>
+      </div>
+      <iframe
+        class="mapa-3d-frame"
+        src="/static/catalogo_3d.html"
+        title="Mapa tridimensional de gêneros literários"
+        loading="lazy"
+      ></iframe>
+    </section>
+
+    <section id="catalogo" class="tab">
+
+      <div class="catalogo-header">
+        <div>
+          <h2>Catálogo de Livros</h2>
+          <p>Explore as obras disponíveis no acervo do Project Gutenberg.</p>
+        </div>
+
+        <span id="catalogo-total">Carregando...</span>
+      </div>
+
+      <form id="form-catalogo">
+
+        <label>
+          Pesquisar
+          <input
+            type="search"
+            id="catalogo-busca"
+            placeholder="Título ou autor..."
+          >
+        </label>
+
+        <label>
+          Gênero literário
+          <select id="catalogo-genero">
+            <option value="">Todos os gêneros</option>
+          </select>
+        </label>
+
+        <label>
+          Ordenar por
+          <select id="catalogo-ordenar">
+            <option value="titulo">Título</option>
+            <option value="autor">Autor</option>
+            <option value="genero">Gênero</option>
+          </select>
+        </label>
+
+        <button type="submit">Filtrar</button>
+
+      </form>
+
+      <div id="catalogo-livros" class="cards"></div>
+
+      <div id="catalogo-paginacao" class="paginacao"></div>
+
+    </section>
+
   </main>
 
   <script src="/static/app.js"></script>

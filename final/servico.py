@@ -251,3 +251,110 @@ class ServicoLivros:
                     "segundos": round(time.perf_counter() - t0, 2),
                 }
             return self._avaliacao
+
+    def listar_livros(
+        self,
+        busca: str = "",
+        genero: str = "",
+        pagina: Any = 1,
+        por_pagina: Any = 12,
+        ordenar: str = "titulo",
+        direcao: str = "asc",
+    ) -> Dict[str, Any]:
+        """Lista e filtra os livros disponíveis no catálogo."""
+
+        df = self.catalogo.df.copy()
+
+        # Validação da paginação
+        try:
+            pagina = max(1, int(pagina))
+            por_pagina = max(1, min(int(por_pagina), 100))
+        except (TypeError, ValueError):
+            raise ConsultaInvalidaError("Parâmetros de paginação inválidos.")
+
+        # Pesquisa por título ou autor
+        busca = str(busca or "").strip()
+
+        if len(busca) > self.TAMANHO_MAXIMO_CONSULTA:
+            raise ConsultaInvalidaError("Termo de pesquisa muito longo.")
+
+        if busca:
+            mask = (
+                df["title"].str.contains(busca, case=False, na=False, regex=False)
+                | df["autor_legivel"].str.contains(
+                    busca, case=False, na=False, regex=False
+                )
+            )
+            df = df[mask]
+
+        # Filtro por gênero
+        generos_disponiveis = sorted(
+            self.catalogo.contagem_por_genero().keys()
+        )
+
+        if genero:
+            if genero not in generos_disponiveis:
+                raise ConsultaInvalidaError(
+                    f"Gênero desconhecido: {genero}."
+                )
+
+            df = df[df["genero"] == genero]
+
+        # Ordenação permitida
+        colunas_ordenacao = {
+            "titulo": "title",
+            "autor": "autor_legivel",
+            "genero": "genero",
+        }
+
+        if ordenar not in colunas_ordenacao:
+            raise ConsultaInvalidaError("Ordenação inválida.")
+
+        if direcao not in ("asc", "desc"):
+            raise ConsultaInvalidaError("Direção de ordenação inválida.")
+
+        df = df.sort_values(
+            by=colunas_ordenacao[ordenar],
+            ascending=(direcao == "asc"),
+            kind="stable",
+        )
+
+        # Total de resultados antes da paginação
+        total = len(df)
+        total_paginas = (total + por_pagina - 1) // por_pagina
+
+        # Ajusta a página caso esteja fora do intervalo
+        if total_paginas:
+            pagina = min(pagina, total_paginas)
+        else:
+            pagina = 1
+
+        inicio = (pagina - 1) * por_pagina
+        fim = inicio + por_pagina
+
+        registros = df.iloc[inicio:fim]
+
+        # Serialização dos livros
+        livros = []
+
+        for _, row in registros.iterrows():
+            livros.append({
+                "book_id": str(row["book_id"]),
+                "titulo": str(row["title"]),
+                "autor": str(row["autor_legivel"] or ""),
+                "genero": str(row["genero"] or ""),
+                "idioma": str(row["language"] or ""),
+                "assuntos": str(row["subjects"] or ""),
+                "data_publicacao": str(row["release_date"] or ""),
+                "resumo": str(row["summary"] or ""),
+                "link": str(row["ebook_url"] or ""),
+            })
+
+        return {
+            "livros": livros,
+            "total": total,
+            "pagina": pagina,
+            "por_pagina": por_pagina,
+            "total_paginas": total_paginas,
+            "generos": generos_disponiveis,
+        }

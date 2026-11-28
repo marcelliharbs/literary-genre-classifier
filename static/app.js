@@ -9,7 +9,7 @@ document.querySelectorAll("nav button").forEach(button => {
     document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
     button.classList.add("active");
     document.querySelector("#" + button.dataset.tab).classList.add("active");
-    if (button.dataset.tab === "mapa") carregarMapa();
+    if (button.dataset.tab === "avaliacao") carregarAvaliacoes();
   });
 });
 
@@ -76,25 +76,367 @@ document.querySelector("#form-chat").addEventListener("submit", async event => {
   adicionarMensagem("assistente", data.texto || data.erro);
 });
 
-async function carregarMapa() {
-  const response = await fetch("/api/mapa?modelo=tfidf");
-  const data = await response.json();
-  if (!response.ok) return;
-  const canvas = document.querySelector("#canvas-mapa");
+let avaliacoesCarregadas = false;
+
+function prepararCanvas(canvas) {
+  const rect = canvas.getBoundingClientRect();
+  const escala = window.devicePixelRatio || 1;
+  canvas.width = Math.round(rect.width * escala);
+  canvas.height = Math.round(rect.height * escala);
   const ctx = canvas.getContext("2d");
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  if (!data.pontos.length) return;
-  const xs = data.pontos.map(p => p.x);
-  const ys = data.pontos.map(p => p.y);
-  const minX = Math.min(...xs), maxX = Math.max(...xs);
-  const minY = Math.min(...ys), maxY = Math.max(...ys);
-  const colors = ["#c65d35","#397367","#7c6ba4","#d49b46","#4f8096","#9d5c63","#708238","#59636e"];
-  data.pontos.forEach(p => {
-    const x = 30 + (p.x-minX)/(maxX-minX || 1) * (canvas.width-60);
-    const y = 30 + (p.y-minY)/(maxY-minY || 1) * (canvas.height-60);
+  ctx.scale(escala, escala);
+  return { ctx, largura: rect.width, altura: rect.height };
+}
+
+function desenharBarrasAgrupadas(canvas, linhas, chaveA, chaveB, rotuloA, rotuloB) {
+  const { ctx, largura, altura } = prepararCanvas(canvas);
+  ctx.clearRect(0, 0, largura, altura);
+  const margem = { esquerda: 52, direita: 18, topo: 36, inferior: 72 };
+  const areaW = largura - margem.esquerda - margem.direita;
+  const areaH = altura - margem.topo - margem.inferior;
+
+  ctx.font = "12px sans-serif";
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#667";
+  for (let i = 0; i <= 5; i++) {
+    const y = margem.topo + areaH - (i / 5) * areaH;
     ctx.beginPath();
-    ctx.arc(x, y, 4, 0, Math.PI*2);
-    ctx.fillStyle = colors[p.cluster % colors.length];
-    ctx.fill();
+    ctx.moveTo(margem.esquerda, y);
+    ctx.lineTo(largura - margem.direita, y);
+    ctx.strokeStyle = "#e7dfd1";
+    ctx.stroke();
+    ctx.fillText((i / 5).toFixed(1), margem.esquerda - 8, y + 4);
+  }
+
+  const grupo = areaW / linhas.length;
+  const larguraBarra = Math.min(34, grupo * 0.34);
+  linhas.forEach((linha, indice) => {
+    const centro = margem.esquerda + grupo * indice + grupo / 2;
+    const valorA = Number(linha[chaveA]);
+    const valorB = Number(linha[chaveB]);
+    const alturaA = valorA * areaH;
+    const alturaB = valorB * areaH;
+
+    ctx.fillStyle = "#397367";
+    ctx.fillRect(centro - larguraBarra - 2, margem.topo + areaH - alturaA, larguraBarra, alturaA);
+    ctx.fillStyle = "#c65d35";
+    ctx.fillRect(centro + 2, margem.topo + areaH - alturaB, larguraBarra, alturaB);
+
+    ctx.fillStyle = "#18324a";
+    ctx.textAlign = "center";
+    ctx.save();
+    ctx.translate(centro, altura - margem.inferior + 16);
+    ctx.rotate(-Math.PI / 5);
+    ctx.fillText(linha.modelo, 0, 0);
+    ctx.restore();
+  });
+
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#397367";
+  ctx.fillRect(margem.esquerda, 12, 12, 12);
+  ctx.fillStyle = "#18324a";
+  ctx.fillText(rotuloA, margem.esquerda + 18, 22);
+  ctx.fillStyle = "#c65d35";
+  ctx.fillRect(margem.esquerda + 130, 12, 12, 12);
+  ctx.fillStyle = "#18324a";
+  ctx.fillText(rotuloB, margem.esquerda + 148, 22);
+}
+
+function desenharBarrasHorizontais(canvas, pares) {
+  const { ctx, largura, altura } = prepararCanvas(canvas);
+  ctx.clearRect(0, 0, largura, altura);
+  const margem = { esquerda: 150, direita: 44, topo: 24, inferior: 24 };
+  const areaW = largura - margem.esquerda - margem.direita;
+  const areaH = altura - margem.topo - margem.inferior;
+  const maximo = Math.max(...pares.map(par => par.valor), 1);
+  const espaco = areaH / pares.length;
+
+  ctx.font = "12px sans-serif";
+  pares.forEach((par, indice) => {
+    const y = margem.topo + indice * espaco + espaco * 0.28;
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#18324a";
+    ctx.fillText(par.nome, margem.esquerda - 10, y + 10);
+    ctx.fillStyle = "#d9cfbd";
+    ctx.fillRect(margem.esquerda, y, areaW, espaco * 0.48);
+    ctx.fillStyle = "#397367";
+    ctx.fillRect(margem.esquerda, y, areaW * (par.valor / maximo), espaco * 0.48);
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#18324a";
+    ctx.fillText(String(par.valor), margem.esquerda + areaW * (par.valor / maximo) + 6, y + 10);
   });
 }
+
+async function carregarAvaliacoes() {
+  if (avaliacoesCarregadas) return;
+  avaliacoesCarregadas = true;
+
+  const response = await fetch("/api/resultados");
+  if (!response.ok) return;
+  const data = await response.json();
+
+  const classificacao = data.classificacao_genero.linhas.map(linha => ({
+    modelo: linha.modelo,
+    acuracia: linha.acuracia,
+    f1: linha.f1_macro
+  }));
+  desenharBarrasAgrupadas(
+    document.querySelector("#grafico-classificacao"),
+    classificacao,
+    "acuracia",
+    "f1",
+    "Acurácia",
+    "F1 macro"
+  );
+
+  const recomendacao = data.recomendacao_por_genero.linhas
+    .filter(linha => linha.modelo !== "acaso (baseline)")
+    .map(linha => ({
+      modelo: linha.modelo.replace("tfidf+", "TF-IDF + ").replace("bow+", "BoW + ").replace("word2vec+", "Word2Vec + ").replace("bert", "BERT"),
+      p5: linha["P@5"],
+      mrr: linha.MRR
+    }));
+  desenharBarrasAgrupadas(
+    document.querySelector("#grafico-recomendacao"),
+    recomendacao,
+    "p5",
+    "mrr",
+    "P@5",
+    "MRR"
+  );
+
+  const generos = Object.entries(data.distribuicao_generos)
+    .sort((a, b) => b[1] - a[1])
+    .map(([nome, valor]) => ({ nome, valor }));
+  desenharBarrasHorizontais(
+    document.querySelector("#grafico-generos"),
+    generos
+  );
+
+  document.querySelector("#tabela-avaliacao-manual").innerHTML = `
+    <table>
+      <thead>
+        <tr>
+          <th>Modelo</th>
+          <th>Direta top-3</th>
+          <th>Direta top-5</th>
+          <th>Média top-3</th>
+          <th>Média top-5</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${data.avaliacao_manual.resumo.linhas.map(linha => `
+          <tr>
+            <td>${linha.modelo}</td>
+            <td>${linha.direta_top3}</td>
+            <td>${linha.direta_top5}</td>
+            <td>${linha.media_top3.toFixed(2)}</td>
+            <td>${linha.media_top5.toFixed(2)}</td>
+          </tr>
+        `).join("")}
+      </tbody>
+    </table>
+  `;
+}
+
+const catalogoLivrosEl = document.querySelector("#catalogo-livros");
+const catalogoTotalEl = document.querySelector("#catalogo-total");
+const catalogoPaginacaoEl = document.querySelector("#catalogo-paginacao");
+
+let paginaCatalogo = 1;
+const livrosPorPagina = 12;
+
+// Proteção para evitar que os dados do catálogo sejam
+// interpretados como HTML.
+function escaparHTML(valor) {
+  return String(valor ?? "").replace(/[&<>"']/g, caractere => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#039;"
+  })[caractere]);
+}
+
+// Carrega os gêneros disponíveis
+function carregarGenerosCatalogo(generos) {
+  const select = document.querySelector("#catalogo-genero");
+
+  const selecionado = select.value;
+
+  select.innerHTML = `
+    <option value="">Todos os gêneros</option>
+    ${generos.map(genero => `
+      <option value="${escaparHTML(genero)}">
+        ${escaparHTML(genero)}
+      </option>
+    `).join("")}
+  `;
+
+  select.value = selecionado;
+}
+
+// Consulta a API
+async function carregarCatalogo(pagina = 1) {
+
+  paginaCatalogo = pagina;
+
+  catalogoLivrosEl.innerHTML = "<p>Carregando livros...</p>";
+
+  const parametros = new URLSearchParams({
+    busca: document.querySelector("#catalogo-busca").value,
+    genero: document.querySelector("#catalogo-genero").value,
+    ordenar: document.querySelector("#catalogo-ordenar").value,
+    direcao: "asc",
+    pagina: paginaCatalogo,
+    por_pagina: livrosPorPagina
+  });
+
+  try {
+
+    const response = await fetch(`/api/livros?${parametros}`);
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.erro || "Erro ao carregar catálogo.");
+    }
+
+    carregarGenerosCatalogo(data.generos);
+
+    catalogoTotalEl.textContent =
+      `${data.total} livros encontrados`;
+
+    renderizarCatalogo(data.livros);
+
+    renderizarPaginacao(data);
+    
+  } catch (error) {
+
+    catalogoLivrosEl.innerHTML =
+      `<p>${escaparHTML(error.message)}</p>`;
+
+    catalogoPaginacaoEl.innerHTML = "";
+  }
+}
+
+// Renderiza os livros
+function renderizarCatalogo(livros) {
+
+  if (!livros.length) {
+    catalogoLivrosEl.innerHTML =
+      "<p>Nenhum livro encontrado.</p>";
+    return;
+  }
+
+  catalogoLivrosEl.innerHTML = livros.map(livro => {
+
+    const linkValido = /^https?:\/\//i.test(livro.link);
+
+    return `
+      <article class="card livro-card">
+
+        <span class="livro-id">
+          Gutenberg #${escaparHTML(livro.book_id)}
+        </span>
+
+        <h3>${escaparHTML(livro.titulo)}</h3>
+
+        <p class="livro-autor">
+          ${escaparHTML(livro.autor || "Autor desconhecido")}
+        </p>
+
+        <span class="genero">
+          ${escaparHTML(livro.genero)}
+        </span>
+
+        <p class="livro-idioma">
+          Idioma: ${escaparHTML(livro.idioma)}
+        </p>
+
+        <p class="livro-resumo">
+          ${escaparHTML(livro.resumo || "Resumo indisponível.")}
+        </p>
+
+        <p class="livro-data">
+          Disponibilizado em: ${escaparHTML(livro.data_publicacao)}
+        </p>
+
+        ${linkValido ? `
+          <a
+            href="${escaparHTML(livro.link)}"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="livro-link"
+          >
+            Acessar livro no Gutenberg →
+          </a>
+        ` : ""}
+
+      </article>
+    `;
+
+  }).join("");
+}
+
+// Controles de paginação
+function renderizarPaginacao(data) {
+
+  const { pagina, total_paginas } = data;
+
+  if (total_paginas <= 1) {
+    catalogoPaginacaoEl.innerHTML = "";
+    return;
+  }
+
+  catalogoPaginacaoEl.innerHTML = `
+    <button
+      ${pagina <= 1 ? "disabled" : ""}
+      data-pagina="${pagina - 1}"
+    >
+      Anterior
+    </button>
+
+    <span>
+      Página ${pagina} de ${total_paginas}
+    </span>
+
+    <button
+      ${pagina >= total_paginas ? "disabled" : ""}
+      data-pagina="${pagina + 1}"
+    >
+      Próxima
+    </button>
+  `;
+}
+
+// Pesquisa e filtros
+document.querySelector("#form-catalogo")
+  .addEventListener("submit", event => {
+
+    event.preventDefault();
+    carregarCatalogo(1);
+
+  });
+
+// Navegação entre páginas
+catalogoPaginacaoEl.addEventListener("click", event => {
+
+  const botao = event.target.closest("[data-pagina]");
+
+  if (!botao || botao.disabled) return;
+
+  carregarCatalogo(Number(botao.dataset.pagina));
+
+});
+
+// Carrega o catálogo ao acessar a aba
+document.querySelector('[data-tab="catalogo"]')
+  .addEventListener("click", () => {
+
+    if (!catalogoLivrosEl.dataset.carregado) {
+      carregarCatalogo(1);
+      catalogoLivrosEl.dataset.carregado = "true";
+    }
+
+  });
