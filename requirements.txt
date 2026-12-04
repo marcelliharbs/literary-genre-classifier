@@ -6,3 +6,6 @@ scikit-learn
 sentence-transformers
 umap-learn
 plotly
+anthropic
+openai
+python-dotenv
