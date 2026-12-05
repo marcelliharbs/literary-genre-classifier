@@ -11,9 +11,11 @@ import pandas as pd
 
 from .avaliacao import AvaliadorPorGenero
 from .catalogo import CatalogoLivros
-from .chatbot import ChatbotLivros
+from .chatbot import ChatbotLivros, TradutorConsulta
 from .configuracao import ConfiguracaoApp
+from .llm import ClienteLLM, criar_cliente
 from .mapa import ProjetorMapa
+from .rag import AssistenteLLM
 from .recomendador import RecomendadorLivros
 from .serializacao import SerializadorResultados
 
@@ -31,11 +33,20 @@ class ServicoLivros:
     TAMANHO_MAXIMO_CONSULTA = 300
     LIMITE_RESULTADOS = 20
 
-    def __init__(self, config: ConfiguracaoApp, catalogo: CatalogoLivros, recomendador: RecomendadorLivros) -> None:
+    def __init__(self, config: ConfiguracaoApp, catalogo: CatalogoLivros, recomendador: RecomendadorLivros,
+                 cliente_llm: Optional[ClienteLLM] = None, status_llm: str = "") -> None:
         self.config = config
         self.catalogo = catalogo
         self.rec = recomendador
-        self.chatbot = ChatbotLivros(recomendador)
+        self.status_llm = status_llm
+        self.assistente: Optional[AssistenteLLM] = None
+        if cliente_llm is not None:
+            self.assistente = AssistenteLLM(
+                cliente_llm, catalogo, generos_validos=list(TradutorConsulta.GENEROS.values()),
+                max_tokens=config.llm_max_tokens, temperatura=config.llm_temperatura,
+                chars_por_resumo=config.chars_por_resumo,
+            )
+        self.chatbot = ChatbotLivros(recomendador, assistente=self.assistente)
         self.projetor = ProjetorMapa(recomendador, n_clusters=config.n_clusters)
         self.avaliador = AvaliadorPorGenero(recomendador)
         self._avaliacao: Optional[Dict[str, Any]] = None
@@ -44,7 +55,8 @@ class ServicoLivros:
     # ------------------------------------------------------------ construção
     @classmethod
     def construir(cls, config: ConfiguracaoApp, encoder_bert=None,
-                  log: Callable[[str], None] = print) -> "ServicoLivros":
+                  log: Callable[[str], None] = print,
+                  cliente_llm: Optional[ClienteLLM] = None) -> "ServicoLivros":
         """Carrega o CSV e constrói todas as representações (pode levar alguns segundos)."""
         log(f"Lendo {config.caminho_csv} …")
         catalogo = CatalogoLivros.carregar(config.caminho_csv, config.coluna_texto, config.coluna_bert)
@@ -57,7 +69,16 @@ class ServicoLivros:
         for aviso in recomendador.avisos:
             log(f"AVISO: {aviso}")
         log(f"Pronto. Modelos disponíveis: {', '.join(recomendador.modelos)}.")
-        return cls(config, catalogo, recomendador)
+        status_llm = "LLM desativada na configuração (usar_llm=False)."
+        if config.usar_llm:
+            if cliente_llm is not None:
+                status_llm = f"LLM ativa: {cliente_llm.provedor} / {cliente_llm.modelo}."
+            else:
+                cliente_llm, status_llm = criar_cliente(config.provedor_llm, config.modelo_llm, config.llm_timeout)
+        else:
+            cliente_llm = None
+        log(status_llm)
+        return cls(config, catalogo, recomendador, cliente_llm, status_llm)
 
     # -------------------------------------------------------------- validações
     def _consulta(self, texto: Any) -> str:
@@ -101,6 +122,8 @@ class ServicoLivros:
             "rrf_k": self.rec.fusao.k,
             "vocabulario_word2vec": getattr(self.rec.representacoes.get("word2vec"), "tamanho_vocabulario", None),
             "exemplos_chat": list(ChatbotLivros.EXEMPLOS),
+            "llm": {**(self.assistente.descrever() if self.assistente else {"ativa": False}),
+                    "mensagem": self.status_llm},
         }
 
     def sugerir_titulos(self, trecho: str) -> List[Dict[str, str]]:

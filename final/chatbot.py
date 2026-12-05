@@ -1,9 +1,15 @@
 """Chatbot em português que traduz frases em chamadas ao :class:`RecomendadorLivros`.
 
-O chatbot não aprende nada novo: ele **entende o pedido** (regras e expressões
-regulares) e **apresenta a resposta**. Toda a recomendação continua no
-recomendador. O estado da conversa viaja com cada mensagem (``Estado``), então o
-servidor não precisa guardar sessões.
+O chatbot não aprende nada novo: ele **entende o pedido** e **apresenta a resposta**.
+Toda a recomendação continua no recomendador. O estado da conversa viaja com cada
+mensagem (``Estado``), então o servidor não precisa guardar sessões.
+
+Dois modos de operação:
+
+* **Sem LLM** (padrão se não houver chave de API): regras, expressões regulares e glossário.
+* **Com LLM** (``AssistenteLLM``, ver ``rag.py``): pedidos livres são interpretados pela LLM
+  e cada resposta ganha uma explicação fundamentada nos resumos dos livros recuperados (RAG).
+  Qualquer falha da LLM faz o chatbot voltar ao modo sem LLM.
 """
 from __future__ import annotations
 
@@ -15,6 +21,7 @@ from typing import Any, Dict, List, Optional
 import pandas as pd
 
 from .catalogo import CatalogoLivros, LivroNaoEncontradoError
+from .rag import AssistenteLLM
 from .recomendador import RecomendadorLivros
 from .serializacao import SerializadorResultados
 
@@ -37,6 +44,47 @@ class TradutorConsulta:
         "rainha": "queen", "aventura": "adventure", "misterio": "mystery",
         "terror": "horror", "romance": "romance", "poesia": "poetry",
         "infantil": "children", "escravidao": "slavery", "sociedade": "society",
+        # --- ampliação do glossário (modo sem LLM) ---
+        "fantasia": "fantasy", "magia": "magic", "bruxa": "witch", "dragao": "dragon",
+        "fada": "fairy", "heroi": "hero", "castelo": "castle", "tesouro": "treasure",
+        "ilha": "island", "oceano": "ocean", "floresta": "forest", "montanha": "mountain",
+        "cidade": "city", "campo": "countryside", "inverno": "winter", "natal": "christmas",
+        "guerreiro": "warrior", "soldado": "soldier", "exercito": "army", "batalha": "battle",
+        "revolucao": "revolution", "revolta": "rebellion", "escravo": "slave",
+        "liberdade": "freedom", "justica": "justice", "lei": "law", "tribunal": "court",
+        "prisao": "prison", "criminoso": "criminal", "ladrao": "thief", "policia": "police",
+        "investigacao": "investigation", "segredo": "secret", "misterioso": "mysterious",
+        "assombrada": "haunted", "assombrado": "haunted", "casa": "house",
+        "sobrenatural": "supernatural", "demonio": "demon", "diabo": "devil", "deus": "god",
+        "igreja": "church", "padre": "priest", "medico": "doctor", "doenca": "disease",
+        "cientista": "scientist", "robo": "robot", "maquina": "machine",
+        "tecnologia": "technology", "planeta": "planet", "estrela": "star",
+        "alienigena": "alien", "tempo": "time", "sonho": "dream", "pesadelo": "nightmare",
+        "loucura": "madness", "medo": "fear", "vinganca": "revenge", "ciume": "jealousy",
+        "amizade": "friendship", "pai": "father", "mae": "mother", "filho": "son",
+        "filha": "daughter", "irmao": "brother", "irma": "sister", "crianca": "child",
+        "menina": "girl", "menino": "boy", "mulher": "woman", "homem": "man",
+        "jovem": "young", "pobreza": "poverty", "riqueza": "wealth", "dinheiro": "money",
+        "imperio": "empire", "principe": "prince", "princesa": "princess",
+        "cavaleiro": "knight", "espada": "sword", "oeste": "west", "deserto": "desert",
+        "reis": "kings", "londres": "london", "inglaterra": "england", "franca": "france",
+        "africa": "africa", "egito": "egypt", "roma": "rome", "grecia": "greece",
+    }
+
+    # Palavras em inglês que descrevem cada gênero: usadas quando o pedido cita só o gênero
+    # ("tem algum livro de fantasia?") e não sobra nenhum termo de tema reconhecível.
+    PALAVRAS_DO_GENERO = {
+        "Ficção científica/fantasia": "fantasy magic science fiction future",
+        "Mistério/policial": "mystery detective crime murder",
+        "Terror/gótico": "horror ghost gothic fear",
+        "Romance": "love romance marriage",
+        "Guerra": "war battle soldier",
+        "Aventura": "adventure sea journey",
+        "Ficção histórica": "historical history king",
+        "Faroeste": "western cowboy frontier",
+        "Humor": "humor comic funny",
+        "Poesia": "poetry poems verse",
+        "Literatura infantil/juvenil": "children boy girl young",
     }
 
     GENEROS = {
@@ -51,7 +99,10 @@ class TradutorConsulta:
 
     PALAVRAS_DE_COMANDO = (
         "quero|livros?|sobre|de|do|da|com|que|tenha|me|indica|recomende|recomenda|"
-        "algo|um|uma|e|ou|o|a|os|as|sugira|sugere|gosto|procuro|busco"
+        "algo|um|uma|e|ou|o|a|os|as|sugira|sugere|gosto|procuro|busco|"
+        "tem|tenho|algum|alguma|alguns|algumas|fala|falam|falando|trata|tratam|qual|quais|"
+        "existe|existem|ha|ler|queria|gostaria|vontade|preciso|procurando|buscando|"
+        "sugestao|sugestoes|em|no|na|nos|nas|para|pra|por|mais|muito|muitos|ao|aos|se|meu|minha"
     )
 
     @staticmethod
@@ -61,9 +112,30 @@ class TradutorConsulta:
         texto = "".join(c for c in texto if not unicodedata.combining(c))
         return re.sub(r"\s+", " ", texto).strip()
 
+    def _traduzir_palavra(self, palavra: str) -> str:
+        """Glossário, com tolerância a plural (piratas → pirata, fantasmas → fantasma)."""
+        if palavra in self.GLOSSARIO:
+            return self.GLOSSARIO[palavra]
+        candidatos = []
+        if len(palavra) > 4 and palavra.endswith("s"):
+            candidatos.append(palavra[:-1])
+        if len(palavra) > 5 and palavra.endswith("es"):
+            candidatos.append(palavra[:-2])
+        if len(palavra) > 5 and palavra.endswith("oes"):
+            candidatos.append(palavra[:-3] + "ao")
+        for candidato in candidatos:
+            if candidato in self.GLOSSARIO:
+                return self.GLOSSARIO[candidato]
+        return palavra
+
     def traduzir(self, texto: str) -> str:
-        """Troca cada palavra conhecida do glossário pela tradução em inglês."""
-        return " ".join(self.GLOSSARIO.get(p, p) for p in self.normalizar(texto).split())
+        """Troca cada palavra conhecida do glossário pela tradução em inglês.
+
+        A pontuação é descartada (``fantasia?`` → ``fantasia``); apóstrofos e hifens dentro
+        de palavras são mantidos.
+        """
+        palavras = re.findall(r"[a-z0-9]+(?:['-][a-z0-9]+)*", self.normalizar(texto))
+        return " ".join(self._traduzir_palavra(p) for p in palavras)
 
     def achar_genero(self, texto: str) -> Optional[str]:
         """Gênero citado na frase (testa as chaves da mais longa para a mais curta)."""
@@ -199,6 +271,8 @@ class RespostaChatbot:
     avisos: List[str] = field(default_factory=list)
     estado: Dict[str, Any] = field(default_factory=dict)
     encerrar: bool = False
+    explicacao: str = ""            # texto gerado pela LLM a partir dos resumos (vazio sem LLM)
+    usou_llm: bool = False          # a LLM participou desta resposta (entendimento e/ou explicação)
 
     @property
     def texto(self) -> str:
@@ -209,6 +283,8 @@ class RespostaChatbot:
             autor = f" — {item['autor']}" if item.get("autor") else ""
             termos = f": {', '.join(item['termos'])}" if self.tipo == "explicacao" and item.get("termos") else ""
             linhas.append(f"{item['posicao']}. {item['titulo']}{autor}{genero}{termos}")
+        if self.explicacao:
+            linhas.append(self.explicacao)
         linhas.extend(f"Aviso: {a}" for a in self.avisos)
         if self.rodape:
             linhas.append(self.rodape)
@@ -230,8 +306,10 @@ class ChatbotLivros:
         "gostei de Dracula, Frankenstein e Jekyll",
     )
 
-    def __init__(self, recomendador: RecomendadorLivros, top_n: int = 5) -> None:
+    def __init__(self, recomendador: RecomendadorLivros, top_n: int = 5,
+                 assistente: Optional[AssistenteLLM] = None) -> None:
         self.rec = recomendador
+        self.assistente = assistente
         self.top_n = top_n
         self.tradutor = TradutorConsulta()
         self.interprete = InterpretadorMensagem(self.tradutor, recomendador.catalogo)
@@ -254,8 +332,8 @@ class ChatbotLivros:
             "mais": lambda: self._mais(est),
             "porque": lambda: self._explicar(est),
             "sem_filtro": lambda: self._sem_filtro(est),
-            "similar": lambda: self._por_livros(intencao.livros, intencao.genero, est),
-            "consulta": lambda: self._por_consulta(intencao.texto, intencao.genero, est),
+            "similar": lambda: self._pedido_livre(intencao, est),
+            "consulta": lambda: self._pedido_livre(intencao, est),
         }
         resposta = tratadores[intencao.tipo]()
         if not resposta.estado:
@@ -266,32 +344,70 @@ class ChatbotLivros:
     def _simples(self, tipo: str, texto: str) -> RespostaChatbot:
         return RespostaChatbot(tipo, cabecalho=texto)
 
-    def _por_consulta(self, texto: str, genero: Optional[str], est: Estado) -> RespostaChatbot:
-        consulta = self.tradutor.consulta_em_ingles(texto)
-        if not consulta:
-            return self._simples("erro", "Não entendi o tema. Tente algo como: 'quero um livro sobre guerra e política'.")
+    def _pedido_livre(self, intencao: Intencao, est: Estado) -> RespostaChatbot:
+        """Pedido em linguagem livre (tema ou livros parecidos).
 
-        tokens = [t for t in self.rec.explicador.limpar_consulta(consulta).split() if len(t) > 1]
-        desconhecidos = self.rec.termos_desconhecidos(consulta)
-        if tokens and len(desconhecidos) == len(tokens):
+        Com LLM: ela interpreta a mensagem (consulta em inglês, gênero, títulos citados).
+        Se não houver LLM, ou se a interpretação falhar/for inválida, vale o caminho por
+        regras, exatamente como antes.
+        """
+        interpretacao, aviso = (None, None)
+        if self.assistente is not None:
+            interpretacao, aviso = self.assistente.interpretar(intencao.texto)
+        avisos = [aviso] if aviso else []
+
+        if interpretacao is None:
+            if intencao.tipo == "similar":
+                return self._por_livros(intencao.livros, intencao.genero, est, avisos)
+            return self._por_consulta(intencao.texto, intencao.genero, est, avisos_extra=avisos)
+
+        genero = interpretacao.genero or intencao.genero
+        if interpretacao.intencao == "similar":
+            resposta = self._por_livros(interpretacao.livros, genero, est, avisos)
+        else:
+            resposta = self._por_consulta(intencao.texto, genero, est, avisos_extra=avisos,
+                                          consulta_en=interpretacao.consulta_en)
+        resposta.usou_llm = True
+        return resposta
+
+    def _por_consulta(self, texto: str, genero: Optional[str], est: Estado,
+                      avisos_extra: Optional[List[str]] = None,
+                      consulta_en: Optional[str] = None) -> RespostaChatbot:
+        consulta = consulta_en or self.tradutor.consulta_em_ingles(texto)
+        avisos = list(avisos_extra or [])
+
+        def _analisar(c: str):
+            tokens = [t for t in self.rec.explicador.limpar_consulta(c).split() if len(t) > 1]
+            return tokens, self.rec.termos_desconhecidos(c)
+
+        tokens, desconhecidos = _analisar(consulta) if consulta else ([], [])
+        sem_tema = not consulta or (tokens and len(desconhecidos) == len(tokens))
+        if sem_tema and genero in self.tradutor.PALAVRAS_DO_GENERO:
+            # O pedido cita o gênero mas nenhum tema reconhecível: busca dentro do gênero.
+            consulta = self.tradutor.PALAVRAS_DO_GENERO[genero]
+            tokens, desconhecidos = _analisar(consulta)
+            avisos.append(f"Não encontrei um tema específico; busquei livros do gênero {genero}.")
+        elif not consulta:
+            return self._simples("erro", "Não entendi o tema. Tente algo como: 'quero um livro sobre guerra e política'.")
+        elif sem_tema:
             exemplos = ", ".join(list(self.tradutor.GLOSSARIO)[:8])
             return self._simples(
                 "erro",
                 f"Não reconheci nenhuma destas palavras no vocabulário dos livros: {', '.join(desconhecidos)}. "
                 f"O acervo está em inglês. Tente palavras como {exemplos}… ou escreva a consulta em inglês.",
             )
-        avisos = []
         if desconhecidos:
             avisos.append(f"Estas palavras não estão no vocabulário e foram ignoradas pelo TF-IDF: {', '.join(desconhecidos)}.")
         return self._rodar("consulta", {"consulta": consulta, "genero": genero}, texto, est, avisos=avisos)
 
-    def _por_livros(self, livros: List[str], genero: Optional[str], est: Estado) -> RespostaChatbot:
+    def _por_livros(self, livros: List[str], genero: Optional[str], est: Estado,
+                    avisos: Optional[List[str]] = None) -> RespostaChatbot:
         if not livros:
             return self._simples("erro", "Qual livro? Exemplo: 'parecido com Dracula'.")
         try:
             if len(livros) == 1:
-                return self._rodar("similares", {"livro": livros[0], "genero": genero}, livros[0], est)
-            return self._rodar("perfil", {"livros": livros, "genero": genero}, ", ".join(livros), est)
+                return self._rodar("similares", {"livro": livros[0], "genero": genero}, livros[0], est, avisos)
+            return self._rodar("perfil", {"livros": livros, "genero": genero}, ", ".join(livros), est, avisos)
         except LivroNaoEncontradoError as erro:
             return self._simples("erro", f"{erro} Tente o título em inglês, como está no Gutenberg.")
 
@@ -321,9 +437,11 @@ class ChatbotLivros:
         for i, item in enumerate(itens, start=n_novo - est.top_n + 1):
             item["posicao"] = i
         est.itens = [{"titulo": i["titulo"], "termos": i["termos"]} for i in itens]
+        explicacao, aviso_llm = self._narrar(self._pergunta(chamada["tipo"], chamada["args"], ""), itens)
         return RespostaChatbot(
             "mais", cabecalho="Mais sugestões:", itens=itens,
             rodape="Digite 'mais', 'por que' ou faça outra pergunta.", estado=est.para_dict(),
+            avisos=[aviso_llm] if aviso_llm else [], explicacao=explicacao, usou_llm=bool(explicacao),
         )
 
     def _explicar(self, est: Estado) -> RespostaChatbot:
@@ -364,10 +482,30 @@ class ChatbotLivros:
         genero = args.get("genero")
         extra = f" (filtro de gênero: {genero})" if genero else ""
         rodape = "Digite 'mais', 'por que'" + (", 'sem filtro'" if genero else "") + " ou faça outra pergunta."
+        explicacao, aviso_llm = self._narrar(self._pergunta(tipo, args, rotulo), itens)
         return RespostaChatbot(
             tipo, cabecalho=f"Sugestões para “{rotulo}”{extra}:", itens=itens, rodape=rodape,
-            avisos=avisos or [], estado=est.para_dict(),
+            avisos=list(avisos or []) + ([aviso_llm] if aviso_llm else []), estado=est.para_dict(),
+            explicacao=explicacao, usou_llm=bool(explicacao),
         )
+
+    @staticmethod
+    def _pergunta(tipo: str, args: Dict[str, Any], rotulo: str) -> str:
+        """Frase que descreve o pedido para a LLM explicar o resultado."""
+        if tipo == "similares":
+            pergunta = f"Livros parecidos com {args.get('livro') or rotulo}"
+        elif tipo == "perfil":
+            pergunta = "Livros para quem gostou de " + ", ".join(args.get("livros") or [rotulo])
+        else:
+            pergunta = rotulo or str(args.get("consulta", ""))
+        genero = args.get("genero")
+        return f"{pergunta} (gênero: {genero})" if genero else pergunta
+
+    def _narrar(self, pergunta: str, itens: List[Dict[str, Any]]):
+        """Explicação da LLM para os livros já recuperados; ``("", None)`` quando não há LLM."""
+        if self.assistente is None:
+            return "", None
+        return self.assistente.explicar(pergunta, itens)
 
     @staticmethod
     def ajuda() -> str:
