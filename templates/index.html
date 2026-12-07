@@ -125,6 +125,15 @@
     </section>
 
     <section id="chat" class="tab">
+      <form id="form-gemini">
+        <label>Chave de API do Gemini
+          <input id="gemini-chave" type="password" autocomplete="off" placeholder="Cole sua chave do Google AI Studio" required>
+        </label>
+        <button type="submit">Ativar Gemini</button>
+      </form>
+      <p id="gemini-status" role="status" aria-live="polite">
+        A chave fica apenas na memória do servidor e não é salva.
+      </p>
       <div id="chat-mensagens" class="chat"></div>
       <form id="form-chat">
         <input id="mensagem" placeholder="Ex.: quero um livro sobre vampiros" required>

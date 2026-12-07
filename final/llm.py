@@ -114,10 +114,12 @@ class ClienteGemini:
     FOLGA_TOKENS = 1024
     CODIGOS_REPETIVEIS = (429, 500, 503)
 
-    def __init__(self, modelo: str = "", timeout: float = 20.0) -> None:
+    def __init__(self, modelo: str = "", timeout: float = 20.0,
+                 api_key: Optional[str] = None) -> None:
         self.modelo = (modelo or self.MODELO_PADRAO).removeprefix("models/")
         self._timeout = timeout
-        self._chave = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
+        chave_ambiente = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
+        self._chave = (api_key if api_key is not None else chave_ambiente).strip()
         if not self._chave:
             raise LLMErro("Chave do Gemini ausente (GEMINI_API_KEY).")
 

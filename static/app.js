@@ -59,6 +59,26 @@ function adicionarMensagem(tipo, texto) {
   chat.scrollTop = chat.scrollHeight;
 }
 
+document.querySelector("#form-gemini").addEventListener("submit", async event => {
+  event.preventDefault();
+  const input = document.querySelector("#gemini-chave");
+  const status = document.querySelector("#gemini-status");
+  status.textContent = "Ativando Gemini...";
+  try {
+    const response = await fetch("/api/configurar-gemini", {
+      method: "POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({chave: input.value})
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.erro || "Não foi possível ativar o Gemini.");
+    input.value = "";
+    status.textContent = data.mensagem;
+  } catch (error) {
+    status.textContent = error.message || "Não foi possível ativar o Gemini.";
+  }
+});
+
 document.querySelector("#form-chat").addEventListener("submit", async event => {
   event.preventDefault();
   const input = document.querySelector("#mensagem");

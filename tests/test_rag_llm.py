@@ -280,6 +280,11 @@ class TestClienteGemini(unittest.TestCase):
         from final.llm import ClienteGemini
         self.assertEqual(ClienteGemini(modelo="models/gemini-2.5-flash").modelo, "gemini-2.5-flash")
 
+    def test_chave_informada_tem_precedencia_sobre_a_do_ambiente(self):
+        from final.llm import ClienteGemini
+        cliente = ClienteGemini(api_key="chave-da-interface")
+        self.assertEqual(cliente._chave, "chave-da-interface")
+
     def test_timeout_vem_do_ambiente(self):
         import os
         from unittest import mock
@@ -287,6 +292,18 @@ class TestClienteGemini(unittest.TestCase):
         with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "x", "LLM_TIMEOUT": "75"}, clear=True):
             cliente, _ = criar_cliente()
         self.assertEqual(cliente._timeout, 75.0)
+
+
+class TestConfiguracaoGemini(BaseTeste):
+    def test_ativa_gemini_com_chave_em_memoria(self):
+        from final.servico import ServicoLivros
+        servico = ServicoLivros(ConfiguracaoApp.padrao(), self.catalogo, self.rec)
+
+        servico.configurar_gemini("chave-da-interface")
+
+        self.assertEqual(servico.assistente.cliente._chave, "chave-da-interface")
+        self.assertIs(servico.chatbot.assistente, servico.assistente)
+        self.assertIn("gemini", servico.status_llm)
 
 
 if __name__ == "__main__":

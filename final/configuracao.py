@@ -18,7 +18,7 @@ class ConfiguracaoApp:
     usar_llm: bool = True              # False desliga a LLM mesmo com chave definida
     provedor_llm: str = ""             # "anthropic" ou "openai"; vazio = o que tiver chave (ou LLM_PROVEDOR)
     modelo_llm: str = ""               # vazio = modelo padrão do provedor (ou LLM_MODELO)
-    llm_timeout: float = 20.0          # segundos por chamada
+    llm_timeout: float = 60.0          # segundos por chamada
     llm_max_tokens: int = 600          # teto da explicação gerada
     llm_temperatura: Optional[float] = None  # None = padrão do provedor
     chars_por_resumo: int = 600        # tamanho máximo de cada resumo enviado como fonte

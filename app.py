@@ -91,6 +91,19 @@ def chat():
     return jsonify(servico.chat(dados.get("mensagem", ""), dados.get("estado")))
 
 
+@app.post("/api/configurar-gemini")
+def configurar_gemini():
+    dados = request.get_json(silent=True) or {}
+    chave = dados.get("chave")
+    if not isinstance(chave, str) or not chave.strip():
+        return jsonify({"erro": "Informe uma chave de API do Gemini."}), 400
+    chave = chave.strip()
+    if len(chave) > 4096:
+        return jsonify({"erro": "A chave informada é inválida."}), 400
+    servico.configurar_gemini(chave)
+    return jsonify({"mensagem": servico.status_llm})
+
+
 @app.get("/api/resultados")
 def resultados():
     return jsonify({

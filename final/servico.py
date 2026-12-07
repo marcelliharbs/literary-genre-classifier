@@ -13,7 +13,7 @@ from .avaliacao import AvaliadorPorGenero
 from .catalogo import CatalogoLivros
 from .chatbot import ChatbotLivros, TradutorConsulta
 from .configuracao import ConfiguracaoApp
-from .llm import ClienteLLM, criar_cliente
+from .llm import ClienteGemini, ClienteLLM, criar_cliente
 from .mapa import ProjetorMapa
 from .rag import AssistenteLLM
 from .recomendador import RecomendadorLivros
@@ -125,6 +125,21 @@ class ServicoLivros:
             "llm": {**(self.assistente.descrever() if self.assistente else {"ativa": False}),
                     "mensagem": self.status_llm},
         }
+
+    def configurar_gemini(self, chave: str) -> None:
+        """Ativa o Gemini com uma chave temporária, sem persistir a credencial."""
+        cliente = ClienteGemini(
+            modelo=self.config.modelo_llm,
+            timeout=self.config.llm_timeout,
+            api_key=chave,
+        )
+        self.assistente = AssistenteLLM(
+            cliente, self.catalogo, generos_validos=list(TradutorConsulta.GENEROS.values()),
+            max_tokens=self.config.llm_max_tokens, temperatura=self.config.llm_temperatura,
+            chars_por_resumo=self.config.chars_por_resumo,
+        )
+        self.chatbot = ChatbotLivros(self.rec, assistente=self.assistente)
+        self.status_llm = f"LLM ativa: {cliente.provedor} / {cliente.modelo}."
 
     def sugerir_titulos(self, trecho: str) -> List[Dict[str, str]]:
         return self.catalogo.sugerir_titulos(trecho)
